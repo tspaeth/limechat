@@ -408,10 +408,6 @@
             NSString* mode = [c.mode titleString];
             int count = [c numberOfMembers];
             NSString* topic = c.topic ?: @"";
-            if (topic.length > 25) {
-                topic = [topic substringToIndex:25];
-                topic = [topic stringByAppendingString:@"…"];
-            }
 
             if (title.length) [title appendString:@" "];
 
