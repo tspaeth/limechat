@@ -519,6 +519,18 @@
                                                 <action selector="onClearHistory:" target="-2" id="history-clear-button-action"/>
                                             </connections>
                                         </button>
+                                        <button fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="history-event-messages-checkbox">
+                                            <rect key="frame" x="150" y="201" width="215" height="18"/>
+                                            <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                                            <buttonCell key="cell" type="check" title="Keep event messages in history" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="history-event-messages-checkbox-cell">
+                                                <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                                                <font key="font" metaFont="system"/>
+                                            </buttonCell>
+                                            <connections>
+                                                <binding destination="1247" name="enabled" keyPath="values.Preferences.General.restore_scrollback" id="history-event-messages-enabled-binding"/>
+                                                <binding destination="1247" name="value" keyPath="values.Preferences.General.include_event_messages_in_history" id="history-event-messages-value-binding"/>
+                                            </connections>
+                                        </button>
                                         <button fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="3983">
                                             <rect key="frame" x="15" y="321" width="167" height="18"/>
                                             <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>

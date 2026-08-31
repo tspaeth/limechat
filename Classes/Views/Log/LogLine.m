@@ -14,6 +14,24 @@
     return self;
 }
 
+- (BOOL)isHistoryEventMessage
+{
+    switch (_lineType) {
+        case LINE_TYPE_JOIN:
+        case LINE_TYPE_PART:
+        case LINE_TYPE_QUIT:
+            return YES;
+        case LINE_TYPE_REPLY:
+            return [_body hasPrefix:@"Mode: "];
+        case LINE_TYPE_SYSTEM:
+            return [_body isEqualToString:@"You have joined the channel"] ||
+                   [_body isEqualToString:@"You have left the channel"] ||
+                   [_body isEqualToString:@"Disconnected"];
+        default:
+            return NO;
+    }
+}
+
 + (NSString*)lineTypeString:(LogLineType)type
 {
     switch (type) {

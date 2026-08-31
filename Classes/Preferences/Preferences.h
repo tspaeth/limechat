@@ -108,6 +108,7 @@ typedef enum {
 + (int)maxLogLines;
 + (void)setMaxLogLines:(int)value;
 + (BOOL)restoreScrollback;
++ (BOOL)includeEventMessagesInHistory;
 
 + (NSString*)transcriptFolder;
 + (void)setTranscriptFolder:(NSString*)value;

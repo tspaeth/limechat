@@ -5,6 +5,7 @@
 #import "IRCClient.h"
 #import "IRCChannel.h"
 #import "LogLine.h"
+#import "Preferences.h"
 #import "NSStringHelper.h"
 
 
@@ -113,7 +114,7 @@ static NSString* ChannelHistoryBasePath(void)
     NSMutableArray* result = [NSMutableArray arrayWithCapacity:_entries.count];
     for (NSDictionary* entry in _entries) {
         LogLine* line = [self lineFromDictionary:entry];
-        if (line) {
+        if (line && ([Preferences includeEventMessagesInHistory] || !line.isHistoryEventMessage)) {
             [result addObject:line];
         }
     }
@@ -123,6 +124,7 @@ static NSString* ChannelHistoryBasePath(void)
 - (void)appendLine:(LogLine*)line limit:(NSUInteger)limit
 {
     if (!line || !line.body) return;
+    if (![Preferences includeEventMessagesInHistory] && line.isHistoryEventMessage) return;
 
     [self loadEntries];
     [_entries addObject:[self dictionaryFromLine:line]];

@@ -395,6 +395,12 @@ static NSString* const SandboxSupportMigrationKey = @"LimeChatSandboxSupportMigr
     return [ud boolForKey:@"Preferences.General.restore_scrollback"];
 }
 
++ (BOOL)includeEventMessagesInHistory
+{
+    NSUserDefaults* ud = [NSUserDefaults standardUserDefaults];
+    return [ud boolForKey:@"Preferences.General.include_event_messages_in_history"];
+}
+
 #pragma mark - Transcript Folder
 
 + (NSString*)transcriptFolder
@@ -873,6 +879,7 @@ static NSString* const SandboxSupportMigrationKey = @"LimeChatSandboxSupportMigr
     [d setInt:60 forKey:@"Preferences.Advanced.pongInterval"];
     [d setInt:300 forKey:@"Preferences.General.max_log_lines"];
     [d setBool:YES forKey:@"Preferences.General.restore_scrollback"];
+    [d setBool:NO forKey:@"Preferences.General.include_event_messages_in_history"];
     [d setObject:@"~/Documents/LimeChat Transcripts" forKey:@"Preferences.General.transcript_folder"];
     [d setInt:0 forKey:@"Preferences.General.hotkey_key_code"];
     [d setInt:0 forKey:@"Preferences.General.hotkey_modifier_flags"];

@@ -12,9 +12,21 @@
 
 #define AUTO_CONNECT_DELAY              1
 #define RECONNECT_AFTER_WAKE_UP_DELAY   8
+#define WINDOW_TITLE_TOPIC_LENGTH       100
 
 #define TREE_DRAG_ITEM_TYPE             @"tree"
 #define TREE_DRAG_ITEM_TYPES            [NSArray arrayWithObject:TREE_DRAG_ITEM_TYPE]
+
+static NSString* IRCWorldTruncatedWindowTitleTopic(NSString* topic)
+{
+    if (topic.length <= WINDOW_TITLE_TOPIC_LENGTH) {
+        return topic;
+    }
+
+    NSRange composedRange = [topic rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, WINDOW_TITLE_TOPIC_LENGTH)];
+    NSString* truncatedTopic = [topic substringWithRange:composedRange];
+    return [truncatedTopic stringByAppendingString:@"…"];
+}
 
 
 @implementation IRCWorld
@@ -408,10 +420,7 @@
             NSString* mode = [c.mode titleString];
             int count = [c numberOfMembers];
             NSString* topic = c.topic ?: @"";
-            if (topic.length > 25) {
-                topic = [topic substringToIndex:25];
-                topic = [topic stringByAppendingString:@"…"];
-            }
+            topic = IRCWorldTruncatedWindowTitleTopic(topic);
 
             if (title.length) [title appendString:@" "];
 

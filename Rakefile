@@ -232,6 +232,27 @@ task :test_key_code_translator do |t|
   sh "\"#{test_binary}\""
 end
 
+desc 'Run isolated log line history policy tests'
+task :test_log_line do |t|
+  test_path = ROOT_PATH + 'build/Tests'
+  test_path.mkpath
+  test_binary = test_path + 'LogLineTests'
+  sources = [
+    ROOT_PATH + 'Tests/LogLineTests.m',
+    ROOT_PATH + 'Classes/Views/Log/LogLine.m',
+  ]
+
+  sh [
+    'xcrun clang',
+    '-fobjc-arc',
+    '-framework Cocoa',
+    %(-I"#{ROOT_PATH + 'Classes/Views/Log'}"),
+    sources.map { |source| %("#{source}") },
+    %(-o "#{test_binary}"),
+  ].flatten.join(' ')
+  sh "\"#{test_binary}\""
+end
+
 desc 'Run all isolated regression tests'
 task :test => [
   :test_irc_message,
@@ -239,6 +260,7 @@ task :test => [
   :test_tcp_transport,
   :test_yaml,
   :test_key_code_translator,
+  :test_log_line,
 ]
 
 desc 'Ad-hoc sign an unsandboxed local build with Hardened Runtime'

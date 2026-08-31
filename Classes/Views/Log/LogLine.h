@@ -51,5 +51,6 @@ typedef enum {
 
 + (NSString*)lineTypeString:(LogLineType)type;
 + (NSString*)memberTypeString:(LogMemberType)type;
+- (BOOL)isHistoryEventMessage;
 
 @end
