@@ -284,6 +284,14 @@
                 if ([self.delegate respondsToSelector:@selector(tcpClientDidReceiveData:)]) {
                     [self.delegate tcpClientDidReceiveData:self];
                 }
+
+                // The delegate has consumed every complete line by now, so what is left
+                // has no line ending yet. Do not let a peer grow it without bound.
+                if (tag == self->_tag && connection == self->_modernConnection
+                    && self->_maxBufferedLength && self->_buffer.length > self->_maxBufferedLength) {
+                    [self modernConnectionExceededBufferLimit:connection tag:tag];
+                    return;
+                }
             }
 
             if (error) {
@@ -306,6 +314,17 @@
     NSString* message = connectionError.localizedDescription ?: @"The connection failed.";
     if ([_delegate respondsToSelector:@selector(tcpClient:error:)]) {
         [_delegate tcpClient:self error:message];
+    }
+    [self modernConnectionDidDisconnect:connection tag:tag];
+}
+
+- (void)modernConnectionExceededBufferLimit:(nw_connection_t)connection tag:(int)tag
+{
+    if (tag != _tag || connection != _modernConnection) return;
+
+    [_buffer setLength:0];
+    if ([_delegate respondsToSelector:@selector(tcpClient:error:)]) {
+        [_delegate tcpClient:self error:@"The server sent more data than allowed without ending the line."];
     }
     [self modernConnectionDidDisconnect:connection tag:tag];
 }

@@ -30,6 +30,7 @@
         _name = @"";
         _host = @"";
         _port = 6667;
+        _useSSLCertificateVerification = YES;
         _password = @"";
         _nick = @"";
         _username = @"";
@@ -71,7 +72,9 @@
             }
         }
         _useSSL = [dic boolForKey:@"ssl"];
-        _useSSLCertificateVerification = [dic boolForKey:@"sslCertificateVerification"];
+        // Verification is on unless the profile explicitly turned it off.
+        _useSSLCertificateVerification = [dic objectForKey:@"sslCertificateVerification"]
+            ? [dic boolForKey:@"sslCertificateVerification"] : YES;
 
         _nick = [dic stringForKey:@"nick"] ?: @"";
         _username = [dic stringForKey:@"username"] ?: @"";

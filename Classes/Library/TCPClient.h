@@ -12,6 +12,11 @@
 @property (nonatomic) BOOL useSSL;
 @property (nonatomic) BOOL useSSLCertificateVerification;
 
+// If nonzero, the connection is closed with an error when more than this many received
+// bytes are waiting to be read. For line-based protocols, which drain complete lines as
+// they arrive, this bounds the length of a single line. 0 means no limit.
+@property (nonatomic) NSUInteger maxBufferedLength;
+
 @property (nonatomic) BOOL useSystemSocks;
 @property (nonatomic) BOOL useSocks;
 @property (nonatomic) int socksVersion;

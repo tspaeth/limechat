@@ -223,9 +223,14 @@ static NSString* ChannelHistoryBasePath(void)
     NSString* directory = [_filePath stringByDeletingLastPathComponent];
     [[NSFileManager defaultManager] createDirectoryAtPath:directory
                              withIntermediateDirectories:YES
-                                              attributes:nil
+                                              attributes:@{ NSFilePosixPermissions: @0700 }
                                                    error:nil];
-    [data writeToFile:_filePath options:NSDataWritingAtomic error:nil];
+    if ([data writeToFile:_filePath options:NSDataWritingAtomic error:nil]) {
+        // Chat history is private to the user.
+        [[NSFileManager defaultManager] setAttributes:@{ NSFilePosixPermissions: @0600 }
+                                         ofItemAtPath:_filePath
+                                                error:nil];
+    }
 }
 
 @end

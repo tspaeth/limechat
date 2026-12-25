@@ -28,6 +28,10 @@
 
 - (NSString*)safeUsername;
 - (NSString*)safeFileName;
+- (NSString*)lcf_sanitizedDownloadFileName;
+- (BOOL)lcf_isDirectChildOfDirectory:(NSString*)directory;
+- (BOOL)lcf_isRestrictedDCCHost;
+- (BOOL)lcf_isOpenableLinkScheme;
 
 - (NSString*)stripMIRCEffects;
 

@@ -9,6 +9,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Run regression tests
+        run: rake test
       - name: Build Universal Binary
         run: |
           xcodebuild \

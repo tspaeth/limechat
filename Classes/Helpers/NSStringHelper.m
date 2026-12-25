@@ -3,6 +3,8 @@
 
 #import "NSStringHelper.h"
 #import "UnicodeHelper.h"
+#import <arpa/inet.h>
+#import <string.h>
 
 
 #define LF  (0xa)
@@ -181,6 +183,211 @@ static BOOL isUnicharDigit(unichar c)
 {
     NSString* s = [self stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
     return [s stringByReplacingOccurrencesOfString:@":" withString:@"_"];
+}
+
+// Maximum UTF-8 length of a sanitized download name. File systems allow 255 bytes
+// per component; the rest is headroom for the in-progress prefix and the
+// "_N" suffix added when a name is already taken.
+#define LCF_MAX_DOWNLOAD_NAME_BYTES     200
+#define LCF_MAX_DOWNLOAD_EXTENSION_BYTES 32
+#define LCF_FALLBACK_DOWNLOAD_NAME      @"download"
+
+static BOOL LCFIsHostileFileNameCharacter(unichar c)
+{
+    if (c < 0x20 || c == 0x7F) return YES;          // C0 controls, DEL (includes NUL)
+    if (c >= 0x80 && c <= 0x9F) return YES;         // C1 controls
+    if (c >= 0x200B && c <= 0x200F) return YES;     // zero-width and directional marks
+    if (c >= 0x2028 && c <= 0x202E) return YES;     // line/paragraph separators, bidi embedding/override
+    if (c >= 0x2060 && c <= 0x2069) return YES;     // word joiner, invisible operators, bidi isolates
+    if (c == 0xFEFF) return YES;                    // BOM / zero-width no-break space
+    return NO;
+}
+
+// Strips leading dots and whitespace together (so ". ." cannot leave a "." behind)
+// and trailing whitespace.
+static NSString* LCFNormalizeDownloadName(NSString* name)
+{
+    NSCharacterSet* spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSUInteger start = 0;
+    NSUInteger end = name.length;
+    while (start < end) {
+        unichar c = [name characterAtIndex:start];
+        if (c != '.' && ![spaces characterIsMember:c]) break;
+        ++start;
+    }
+    while (end > start && [spaces characterIsMember:[name characterAtIndex:end - 1]]) --end;
+    return [name substringWithRange:NSMakeRange(start, end - start)];
+}
+
+// Turns an untrusted, peer-supplied file name into a single safe path component.
+// Never returns nil or an empty string.
+- (NSString*)lcf_sanitizedDownloadFileName
+{
+    // Keep only the last non-empty component, treating both separators as such,
+    // since DCC peers may be on any platform.
+    NSArray* parts = [self componentsSeparatedByCharactersInSet:
+                      [NSCharacterSet characterSetWithCharactersInString:@"/\\"]];
+    NSString* name = @"";
+    for (NSString* part in [parts reverseObjectEnumerator]) {
+        if (part.length) {
+            name = part;
+            break;
+        }
+    }
+
+    NSMutableString* clean = [NSMutableString stringWithCapacity:name.length];
+    for (NSUInteger i = 0; i < name.length; ++i) {
+        unichar c = [name characterAtIndex:i];
+        if (LCFIsHostileFileNameCharacter(c)) continue;
+        if (c == ':') c = '_';
+        [clean appendFormat:@"%C", c];
+    }
+
+    // No hidden files, ".", or "..".
+    NSString* result = LCFNormalizeDownloadName(clean);
+
+    // Bound the length without splitting a character, keeping the extension if it is sane.
+    if ([result lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > LCF_MAX_DOWNLOAD_NAME_BYTES) {
+        NSString* ext = [result pathExtension];
+        NSString* base = [result stringByDeletingPathExtension];
+        if (!ext.length || [ext lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > LCF_MAX_DOWNLOAD_EXTENSION_BYTES) {
+            base = result;
+            ext = @"";
+        }
+        NSString* suffix = ext.length ? [@"." stringByAppendingString:ext] : @"";
+        NSUInteger suffixBytes = [suffix lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+
+        while (base.length && [base lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + suffixBytes > LCF_MAX_DOWNLOAD_NAME_BYTES) {
+            NSRange last = [base rangeOfComposedCharacterSequenceAtIndex:base.length - 1];
+            base = [base substringToIndex:last.location];
+        }
+        result = LCFNormalizeDownloadName([base stringByAppendingString:suffix]);
+    }
+
+    return result.length ? result : LCF_FALLBACK_DOWNLOAD_NAME;
+}
+
+// Collapses ".", ".." and empty components without touching the file system, so
+// symlinked folders (for example a relocated Downloads) compare equal to themselves.
+static NSArray* LCFLexicalPathComponents(NSString* path)
+{
+    NSMutableArray* result = [NSMutableArray array];
+    for (NSString* component in [path pathComponents]) {
+        if ([component isEqualToString:@"/"]) {
+            if (!result.count) [result addObject:component];
+            continue;
+        }
+        if (!component.length || [component isEqualToString:@"."]) continue;
+        if ([component isEqualToString:@".."]) {
+            NSString* last = result.lastObject;
+            if (!last || [last isEqualToString:@".."]) [result addObject:component];
+            else if (![last isEqualToString:@"/"]) [result removeLastObject];
+            continue;
+        }
+        [result addObject:component];
+    }
+    return result;
+}
+
+// YES only if the receiver is, lexically, a file directly inside `directory`.
+- (BOOL)lcf_isDirectChildOfDirectory:(NSString*)directory
+{
+    if (!directory.length) return NO;
+
+    NSArray* child = LCFLexicalPathComponents(self);
+    NSArray* parent = LCFLexicalPathComponents(directory);
+    if (!parent.count || child.count != parent.count + 1) return NO;
+
+    for (NSUInteger i = 0; i < parent.count; ++i) {
+        if (![[child objectAtIndex:i] isEqualToString:[parent objectAtIndex:i]]) return NO;
+    }
+
+    NSString* last = child.lastObject;
+    return ![last isEqualToString:@".."] && ![last isEqualToString:@"/"];
+}
+
+// Addresses a DCC peer must not make this client connect to: unspecified, loopback,
+// link-local, multicast and reserved ranges. Private (RFC 1918 / unique local)
+// ranges stay allowed because file transfers inside a LAN are legitimate.
+static BOOL LCFIsRestrictedIPv4(uint32_t v)
+{
+    uint32_t a = v >> 24;
+    if (a == 0 || a == 127) return YES;                 // "this network", loopback
+    if (a == 169 && ((v >> 16) & 0xFF) == 254) return YES; // link-local
+    if (a >= 224) return YES;                           // multicast, reserved, broadcast
+    return NO;
+}
+
+static BOOL LCFIsRestrictedIPv6(const struct in6_addr* addr)
+{
+    const unsigned char* b = addr->s6_addr;
+    static const unsigned char zeros[12] = {0};
+
+    // ::, ::1 and the deprecated IPv4-compatible form ::a.b.c.d
+    if (memcmp(b, zeros, 12) == 0) {
+        return LCFIsRestrictedIPv4(((uint32_t)b[12] << 24) | ((uint32_t)b[13] << 16) | ((uint32_t)b[14] << 8) | b[15]);
+    }
+    // IPv4-mapped ::ffff:a.b.c.d
+    static const unsigned char mappedPrefix[12] = {0,0,0,0,0,0,0,0,0,0,0xFF,0xFF};
+    if (memcmp(b, mappedPrefix, 12) == 0) {
+        return LCFIsRestrictedIPv4(((uint32_t)b[12] << 24) | ((uint32_t)b[13] << 16) | ((uint32_t)b[14] << 8) | b[15]);
+    }
+    // NAT64 64:ff9b::/96 embeds an IPv4 address in the same way
+    static const unsigned char nat64Prefix[12] = {0x00,0x64,0xFF,0x9B,0,0,0,0,0,0,0,0};
+    if (memcmp(b, nat64Prefix, 12) == 0) {
+        return LCFIsRestrictedIPv4(((uint32_t)b[12] << 24) | ((uint32_t)b[13] << 16) | ((uint32_t)b[14] << 8) | b[15]);
+    }
+    if (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) return YES;  // fe80::/10 link-local
+    if (b[0] == 0xFF) return YES;                           // ff00::/8 multicast
+    return NO;
+}
+
+// YES if the receiver, taken as the host of a DCC transfer, is a name or address that
+// must be refused. Hostnames are not resolved here, so a name that merely resolves to
+// a restricted address is not caught; only literals and "localhost" are.
+- (BOOL)lcf_isRestrictedDCCHost
+{
+    NSString* host = [[self stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if ([host hasPrefix:@"["] && [host hasSuffix:@"]"] && host.length >= 2) {
+        host = [host substringWithRange:NSMakeRange(1, host.length - 2)];
+    }
+    NSRange zone = [host rangeOfString:@"%"];
+    if (zone.location != NSNotFound) host = [host substringToIndex:zone.location];
+
+    if (!host.length) return YES;
+    if ([host isEqualToString:@"localhost"] || [host hasSuffix:@".localhost"]) return YES;
+
+    const char* cstr = [host UTF8String];
+    if (!cstr) return YES;
+    // An embedded NUL would make the checks below see only part of the name.
+    if (strlen(cstr) != [host lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return YES;
+
+    struct in6_addr a6;
+    if (inet_pton(AF_INET6, cstr, &a6) == 1) {
+        return LCFIsRestrictedIPv6(&a6);
+    }
+
+    // inet_aton also accepts the legacy shorthand forms ("127.1", "0x7f.1", "2130706433")
+    // that the system resolver treats as IPv4 addresses.
+    struct in_addr a4;
+    if (inet_aton(cstr, &a4) != 0) {
+        return LCFIsRestrictedIPv4(ntohl(a4.s_addr));
+    }
+    return NO;
+}
+
+// YES if the receiver, taken as a URL scheme, is one links in the log may open.
+// The log only turns http, https, ftp, itms and afp text into links; irc, ircs and
+// mailto are allowed for links created elsewhere. Anything else (file, javascript,
+// ssh, custom application schemes, ...) is refused.
+- (BOOL)lcf_isOpenableLinkScheme
+{
+    static NSSet* allowed;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        allowed = [NSSet setWithObjects:@"http", @"https", @"ftp", @"itms", @"afp", @"irc", @"ircs", @"mailto", nil];
+    });
+    return [allowed containsObject:[self lowercaseString]];
 }
 
 - (NSString*)stripMIRCEffects

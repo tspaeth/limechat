@@ -2,6 +2,10 @@
 // You can redistribute it and/or modify it under the terms of the GPL version 2 (see the file GPL.txt).
 
 #import "DCCReceiver.h"
+#import "NSStringHelper.h"
+#import <fcntl.h>
+#import <errno.h>
+#import <sys/stat.h>
 
 
 #define DOWNLOADING_PREFIX  @"__download__"
@@ -39,8 +43,10 @@
 
 - (void)setFileName:(NSString *)value
 {
-    if (_fileName != value) {
-        _fileName = value;
+    // The name comes from a remote peer and must never be used as a path.
+    NSString* safeName = [(value ?: @"") lcf_sanitizedDownloadFileName];
+    if (![_fileName isEqualToString:safeName]) {
+        _fileName = safeName;
         _icon = [[NSWorkspace sharedWorkspace] iconForFileType:[_fileName pathExtension]];
     }
 }
@@ -103,20 +109,29 @@
     NSString* ext = [_fileName pathExtension];
 
     NSFileManager* fm = [NSFileManager defaultManager];
-    NSString* fullName = [_path stringByAppendingPathComponent:[NSString stringWithFormat:@"%@%@", DOWNLOADING_PREFIX, _fileName]];
+    [fm createDirectoryAtPath:_path withIntermediateDirectories:YES attributes:nil error:NULL];
 
-    int i = 0;
-    while ([fm fileExistsAtPath:fullName]) {
-        fullName = [_path stringByAppendingPathComponent:[NSString stringWithFormat:@"%@%@_%d.%@", DOWNLOADING_PREFIX, base, i, ext]];
-        ++i;
+    // Create the file atomically and refuse to follow symlinks, so an existing
+    // file or a planted link is never opened or overwritten.
+    for (int i = -1; i < 1000; ++i) {
+        NSString* name = (i < 0)
+            ? [NSString stringWithFormat:@"%@%@", DOWNLOADING_PREFIX, _fileName]
+            : [NSString stringWithFormat:@"%@%@_%d.%@", DOWNLOADING_PREFIX, base, i, ext];
+        NSString* fullName = [_path stringByAppendingPathComponent:name];
+
+        if (![fullName lcf_isDirectChildOfDirectory:_path]) break;
+
+        int fd = open(fullName.fileSystemRepresentation,
+                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            _file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+            _downloadFileName = fullName;
+            return;
+        }
+        if (errno != EEXIST) break;
     }
 
-    NSString* dir = [fullName stringByDeletingLastPathComponent];
-    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
-    [fm createFileAtPath:fullName contents:[NSData data] attributes:nil];
-
-    _file = [NSFileHandle fileHandleForUpdatingAtPath:fullName];
-    _downloadFileName = fullName;
+    _error = @"Could not create the download file.";
 }
 
 - (void)closeFile
@@ -130,6 +145,7 @@
         NSString* base = [_fileName stringByDeletingPathExtension];
         NSString* ext = [_fileName pathExtension];
         NSString* fullName = [_path stringByAppendingPathComponent:_fileName];
+        if (![fullName lcf_isDirectChildOfDirectory:_path]) return;
 
         NSFileManager* fm = [NSFileManager defaultManager];
 
@@ -152,6 +168,12 @@
     _status = DCC_RECEIVING;
 
     [self openFile];
+    if (!_file) {
+        _status = DCC_ERROR;
+        [self close];
+        [_delegate dccReceiveOnError:self];
+        return;
+    }
 
     [_delegate dccReceiveOnOpen:self];
 }
@@ -181,6 +203,13 @@
 - (void)tcpClientDidReceiveData:(TCPClient*)sender
 {
     NSData* data = [_sock read];
+
+    // Never write more than the announced size, whatever the peer sends.
+    long long remaining = _size - _processedSize;
+    if (remaining < 0) remaining = 0;
+    if ((long long)data.length > remaining) {
+        data = [data subdataWithRange:NSMakeRange(0, (NSUInteger)remaining)];
+    }
     _processedSize += data.length;
     _currentRecord += data.length;
 

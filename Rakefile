@@ -24,6 +24,16 @@ APPCAST_TEMPLATE_PATH = TEMPLATES_PATH + 'appcast.rxml'
 APPCAST_PATH = WEB_PATH + 'appcast.xml'
 TMP_PATH = Pathname.new("/tmp/#{APP_SHORT_NAME}_build_image")
 
+# Architectures to build and verify. Universal by default; use e.g.
+# `ARCHS=arm64 rake verify` for an Apple silicon only build.
+BUILD_ARCHS = (ENV['ARCHS'] || 'arm64 x86_64').split
+BUILD_ARCH_LABEL = BUILD_ARCHS.sort == %w[arm64 x86_64] ? 'universal' : BUILD_ARCHS.sort.join('-')
+BUILD_ARCHS_SETTING = %(ARCHS="#{BUILD_ARCHS.join(' ')}")
+
+# The project targets macOS 11.0, but newer Xcode releases no longer support that
+# deployment target. `MACOSX_DEPLOYMENT_TARGET=12.0 rake verify` overrides it for a build.
+DEPLOYMENT_TARGET_SETTING = ENV['MACOSX_DEPLOYMENT_TARGET'].to_s.empty? ? '' : %(MACOSX_DEPLOYMENT_TARGET="#{ENV['MACOSX_DEPLOYMENT_TARGET']}")
+
 
 task :default => :build
 
@@ -31,7 +41,7 @@ task :clean do |t|
   FileUtils.rm_rf(ROOT_PATH + 'build')
 end
 
-desc 'Build a Universal macOS release without code signing'
+desc 'Build a macOS release without code signing (Universal by default; ARCHS=arm64 for Apple silicon only)'
 task :build do |t|
   sh [
     'xcodebuild',
@@ -41,7 +51,8 @@ task :build do |t|
     '-sdk macosx',
     "-destination 'generic/platform=macOS'",
     %(-derivedDataPath "#{ROOT_PATH + 'build/DerivedData'}"),
-    'ARCHS="arm64 x86_64"',
+    BUILD_ARCHS_SETTING,
+    DEPLOYMENT_TARGET_SETTING,
     'ONLY_ACTIVE_ARCH=NO',
     'CODE_SIGNING_ALLOWED=NO',
     version_build_settings,
@@ -50,14 +61,14 @@ task :build do |t|
   ].flatten.join(' ')
 end
 
-desc 'Build and verify the Apple silicon and Intel slices'
+desc 'Build and verify the expected architecture slices (see ARCHS)'
 task :verify => :build do |t|
   executable_path = BUILT_APP_PATH + 'Contents/MacOS' + APP_SHORT_NAME
   sparkle_path = BUILT_APP_PATH + 'Contents/Frameworks/Sparkle.framework'
   sparkle_executable_path = sparkle_path + 'Sparkle'
-  sh "lipo \"#{executable_path}\" -verify_arch arm64 x86_64"
+  sh "lipo \"#{executable_path}\" -verify_arch #{BUILD_ARCHS.join(' ')}"
   sh "file \"#{executable_path}\""
-  sh "lipo \"#{sparkle_executable_path}\" -verify_arch arm64 x86_64"
+  sh "lipo \"#{sparkle_executable_path}\" -verify_arch #{BUILD_ARCHS.join(' ')}"
   sh "otool -L \"#{executable_path}\" | grep '@rpath/Sparkle.framework'"
   sh "strings \"#{executable_path}\" | grep -q 'timeIntervalFromISO8601String'"
 end
@@ -72,7 +83,8 @@ task :build_legacy_profile do |t|
     '-sdk macosx',
     "-destination 'generic/platform=macOS'",
     %(-derivedDataPath "#{ROOT_PATH + 'build/LegacyProfileDerivedData'}"),
-    'ARCHS="arm64 x86_64"',
+    BUILD_ARCHS_SETTING,
+    DEPLOYMENT_TARGET_SETTING,
     'ONLY_ACTIVE_ARCH=NO',
     'CODE_SIGNING_ALLOWED=NO',
     'GCC_PREPROCESSOR_DEFINITIONS="TARGET_APP_STORE"',
@@ -94,7 +106,7 @@ task :legacy_profile => :build_legacy_profile do |t|
   sh "codesign --force --sign - \"#{sparkle_path}\""
   sh "codesign --force --sign - \"#{LEGACY_PROFILE_APP_PATH}\""
   sh "codesign --verify --deep --strict --verbose=2 \"#{LEGACY_PROFILE_APP_PATH}\""
-  sh "lipo \"#{LEGACY_PROFILE_APP_PATH + 'Contents/MacOS' + APP_SHORT_NAME}\" -verify_arch arm64 x86_64"
+  sh "lipo \"#{LEGACY_PROFILE_APP_PATH + 'Contents/MacOS' + APP_SHORT_NAME}\" -verify_arch #{BUILD_ARCHS.join(' ')}"
 end
 
 desc 'Run isolated IRC message parser tests'
@@ -232,6 +244,50 @@ task :test_key_code_translator do |t|
   sh "\"#{test_binary}\""
 end
 
+desc 'Run DCC received-file-name sanitization tests'
+task :test_dcc_filename do |t|
+  test_path = ROOT_PATH + 'build/Tests'
+  test_path.mkpath
+  test_binary = test_path + 'DCCFileNameTests'
+  sources = [
+    ROOT_PATH + 'Tests/DCCFileNameTests.m',
+    ROOT_PATH + 'Classes/Helpers/NSStringHelper.m',
+    ROOT_PATH + 'Classes/Helpers/UnicodeHelper.m',
+  ]
+
+  sh [
+    'xcrun clang',
+    '-fobjc-arc',
+    '-framework Foundation',
+    %(-I"#{ROOT_PATH + 'Classes/Helpers'}"),
+    sources.map { |source| %("#{source}") },
+    %(-o "#{test_binary}"),
+  ].flatten.join(' ')
+  sh "\"#{test_binary}\""
+end
+
+desc 'Run DCC peer address, link scheme and related network safety tests'
+task :test_network_safety do |t|
+  test_path = ROOT_PATH + 'build/Tests'
+  test_path.mkpath
+  test_binary = test_path + 'NetworkSafetyTests'
+  sources = [
+    ROOT_PATH + 'Tests/NetworkSafetyTests.m',
+    ROOT_PATH + 'Classes/Helpers/NSStringHelper.m',
+    ROOT_PATH + 'Classes/Helpers/UnicodeHelper.m',
+  ]
+
+  sh [
+    'xcrun clang',
+    '-fobjc-arc',
+    '-framework Foundation',
+    %(-I"#{ROOT_PATH + 'Classes/Helpers'}"),
+    sources.map { |source| %("#{source}") },
+    %(-o "#{test_binary}"),
+  ].flatten.join(' ')
+  sh "\"#{test_binary}\""
+end
+
 desc 'Run all isolated regression tests'
 task :test => [
   :test_irc_message,
@@ -239,6 +295,8 @@ task :test => [
   :test_tcp_transport,
   :test_yaml,
   :test_key_code_translator,
+  :test_dcc_filename,
+  :test_network_safety,
 ]
 
 desc 'Ad-hoc sign an unsandboxed local build with Hardened Runtime'
@@ -257,7 +315,7 @@ end
 desc 'Create a clearly labelled, non-notarized GitHub beta ZIP'
 task :package_prerelease => :sign_ad_hoc do |t|
   version = prerelease_version
-  package_name = "#{APP_SHORT_NAME}-#{version}-macOS-universal-ad-hoc"
+  package_name = "#{APP_SHORT_NAME}-#{version}-macOS-#{BUILD_ARCH_LABEL}-ad-hoc"
   package_directory = ROOT_PATH + 'build' + package_name
   archive_path = PACKAGES_PATH + "#{package_name}.zip"
   checksum_path = Pathname.new("#{archive_path}.sha256")

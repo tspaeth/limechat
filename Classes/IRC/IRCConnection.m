@@ -11,6 +11,11 @@
 #define PENALTY_THREASHOLD  5
 
 
+// Far above any legitimate IRC line (512 bytes, or 8 KB with message tags). A server that
+// sends more than this without a line ending is broken or hostile.
+#define IRC_MAX_LINE_LENGTH (64 * 1024)
+
+
 @implementation IRCConnection
 {
     TCPClient* _conn;
@@ -48,6 +53,7 @@
     _conn.port = _port;
     _conn.useSSL = _useSSL;
     _conn.useSSLCertificateVerification = _useSSLCertificateVerification;
+    _conn.maxBufferedLength = IRC_MAX_LINE_LENGTH;
 
     if (_useSystemSocks) {
         // check if system socks proxy is enabled

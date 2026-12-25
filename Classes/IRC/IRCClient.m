@@ -489,6 +489,10 @@
             break;
     }
 
+    if (_config.useSSL && !_config.useSSLCertificateVerification) {
+        [self printSystemBoth:nil text:@"Warning: TLS certificate verification is turned off for this server, so the connection can be intercepted."];
+    }
+
     _isConnecting = YES;
     _reconnectEnabled = YES;
     _retryEnabled = YES;
@@ -2622,6 +2626,9 @@
 
     LOG(@"receive dcc send");
 
+    // Show (and save) the sanitized name; the raw one is attacker-controlled.
+    fileName = [(fileName ?: @"") lcf_sanitizedDownloadFileName];
+
     NSString* host;
     if ([address isNumericOnly]) {
         long long a = [address longLongValue];
@@ -2639,7 +2646,25 @@
     [self printBoth:nil type:LINE_TYPE_DCC_SEND_RECEIVE text:text timestamp:m.timestamp];
 
     if ([Preferences dccAction] != DCC_IGNORE) {
-        if (port > 0 && size > 0) {
+        if (port > 0 && port <= 65535 && size > 0) {
+            NSUserDefaults* ud = [NSUserDefaults standardUserDefaults];
+
+            // The peer chooses where this client connects: refuse loopback, link-local and
+            // similar targets, which would turn a transfer offer into a probe of this machine.
+            // `defaults write net.limechat.LimeChat DCCAllowLocalPeers -bool YES` lifts this.
+            if (![ud boolForKey:@"DCCAllowLocalPeers"] && (!host.length || [host lcf_isRestrictedDCCHost])) {
+                [self printSystemBoth:nil text:[NSString stringWithFormat:@"Refused file transfer from %@: %@ is not an address a DCC transfer may connect to.", nick, host]];
+                return;
+            }
+
+            // The size is announced by the peer, so bound it. Default 4 GiB;
+            // `defaults write net.limechat.LimeChat DCCMaxReceiveSize -int <bytes>` changes it.
+            long long maxSize = [ud objectForKey:@"DCCMaxReceiveSize"] ? [ud integerForKey:@"DCCMaxReceiveSize"] : (4LL * 1024 * 1024 * 1024);
+            if (size > maxSize) {
+                [self printSystemBoth:nil text:[NSString stringWithFormat:@"Refused file transfer from %@: %@ announces %qi bytes, more than the limit of %qi bytes.", nick, fileName, size, maxSize]];
+                return;
+            }
+
             NSString* path = [@"~/Downloads" stringByExpandingTildeInPath];
             NSFileManager* fm = [NSFileManager defaultManager];
             BOOL isDir = NO;
